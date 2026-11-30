@@ -14,7 +14,7 @@ import (
 	"github.com/taikoxyz/gaiko/pkg/mpt"
 )
 
-type guestInputJSON struct {
+type singleGuestInputJSON struct {
 	Block           *gaikoTypes.Block                `json:"block"`
 	ChainSpec       *ChainSpec                       `json:"chain_spec"`
 	ParentHeader    *gaikoTypes.Header               `json:"parent_header"`
@@ -25,7 +25,7 @@ type guestInputJSON struct {
 	Taiko           *taikoGuestInputJSON             `json:"taiko"`
 }
 
-func (g *guestInputJSON) GethType() *GuestInput {
+func (g *singleGuestInputJSON) GethType() *SingleGuestInput {
 	if g == nil {
 		log.Warn("missing guestInputJSON when converting to GethType")
 		return nil
@@ -39,7 +39,7 @@ func (g *guestInputJSON) GethType() *GuestInput {
 	for i, ancestorHeader := range g.AncestorHeaders {
 		ancestorHeaders[i] = ancestorHeader.GethType()
 	}
-	return &GuestInput{
+	return &SingleGuestInput{
 		Block:           g.Block.GethType(),
 		ChainSpec:       g.ChainSpec,
 		ParentHeader:    g.ParentHeader.GethType(),
@@ -55,7 +55,7 @@ type taikoGuestInputJSON struct {
 	L1Header       *gaikoTypes.Header            `json:"l1_header"`
 	TxData         []byte                        `json:"tx_data"`
 	AnchorTx       *gaikoTypes.TransactionSigned `json:"anchor_tx"`
-	BlockProposed  *blockProposedForkJSON        `json:"block_proposed"`
+	BlockProposed  *blockProposedJSON            `json:"block_proposed"`
 	ProverData     *TaikoProverData              `json:"prover_data"`
 	BlobCommitment *[commitmentSize]byte         `json:"blob_commitment"`
 	BlobProof      *[proofSize]byte              `json:"blob_proof"`
@@ -79,11 +79,11 @@ func (t *taikoGuestInputJSON) GethType() *TaikoGuestInput {
 	}
 }
 
-type blockProposedForkJSON struct {
+type blockProposedJSON struct {
 	inner any
 }
 
-func (b *blockProposedForkJSON) GethType() BlockProposedFork {
+func (b *blockProposedJSON) GethType() BlockProposed {
 	if b == nil {
 		log.Warn("missing blockProposedForkJSON when converting to GethType")
 		return nil
@@ -95,6 +95,8 @@ func (b *blockProposedForkJSON) GethType() BlockProposedFork {
 		return NewOntakeBlockProposed(inner.GethType())
 	case *gaikoTypes.BatchProposed:
 		return NewPacayaBlockProposed(inner.GethType())
+	case *shastaEventDataJSON:
+		return NewShastaBlockProposed(inner.GethType())
 	case *NotingBlockProposed:
 		return &NotingBlockProposed{}
 	default:
@@ -102,7 +104,7 @@ func (b *blockProposedForkJSON) GethType() BlockProposedFork {
 	}
 }
 
-func (b *blockProposedForkJSON) UnmarshalJSON(data []byte) error {
+func (b *blockProposedJSON) UnmarshalJSON(data []byte) error {
 	raw := map[string]json.RawMessage{}
 	if err := json.Unmarshal(data, &raw); err != nil {
 		return err
@@ -123,6 +125,12 @@ func (b *blockProposedForkJSON) UnmarshalJSON(data []byte) error {
 			b.inner = &inner
 		case "Pacaya":
 			var inner gaikoTypes.BatchProposed
+			if err := json.Unmarshal(val, &inner); err != nil {
+				return err
+			}
+			b.inner = &inner
+		case "Shasta":
+			var inner shastaEventDataJSON
 			if err := json.Unmarshal(val, &inner); err != nil {
 				return err
 			}
@@ -158,12 +166,67 @@ func (s *StorageEntry) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
-func (g *GuestInput) UnmarshalJSON(data []byte) error {
-	var dec guestInputJSON
+func (g *SingleGuestInput) UnmarshalJSON(data []byte) error {
+	var dec singleGuestInputJSON
 	if err := json.Unmarshal(data, &dec); err != nil {
 		return err
 	}
 
 	*g = *dec.GethType()
 	return nil
+}
+
+type shastaBlobSliceJSON struct {
+	BlobHashes []common.Hash `json:"blobHashes"`
+	Offset     uint32        `json:"offset"`
+	Timestamp  uint64        `json:"timestamp"`
+}
+
+type shastaDerivationSourceJSON struct {
+	IsForcedInclusion bool                `json:"isForcedInclusion"`
+	BlobSlice         shastaBlobSliceJSON `json:"blobSlice"`
+}
+
+type shastaProposalJSON struct {
+	ID                             uint64                       `json:"id"`
+	Timestamp                      uint64                       `json:"timestamp"`
+	EndOfSubmissionWindowTimestamp uint64                       `json:"endOfSubmissionWindowTimestamp"`
+	Proposer                       common.Address               `json:"proposer"`
+	ParentProposalHash             common.Hash                  `json:"parentProposalHash"`
+	OriginBlockNumber              uint64                       `json:"originBlockNumber"`
+	OriginBlockHash                common.Hash                  `json:"originBlockHash"`
+	BasefeeSharingPctg             uint8                        `json:"basefeeSharingPctg"`
+	Sources                        []shastaDerivationSourceJSON `json:"sources"`
+}
+
+type shastaEventDataJSON struct {
+	Proposal shastaProposalJSON `json:"proposal"`
+}
+
+func (s *shastaEventDataJSON) GethType() *ShastaEventData {
+	sources := make([]ShastaDerivationSource, 0, len(s.Proposal.Sources))
+	for _, source := range s.Proposal.Sources {
+		sources = append(sources, ShastaDerivationSource{
+			IsForcedInclusion: source.IsForcedInclusion,
+			BlobSlice: ShastaBlobSlice{
+				BlobHashes: source.BlobSlice.BlobHashes,
+				Offset:     source.BlobSlice.Offset,
+				Timestamp:  source.BlobSlice.Timestamp,
+			},
+		})
+	}
+
+	return &ShastaEventData{
+		Proposal: ShastaProposal{
+			ID:                             s.Proposal.ID,
+			Timestamp:                      s.Proposal.Timestamp,
+			EndOfSubmissionWindowTimestamp: s.Proposal.EndOfSubmissionWindowTimestamp,
+			Proposer:                       s.Proposal.Proposer,
+			ParentProposalHash:             s.Proposal.ParentProposalHash,
+			OriginBlockNumber:              s.Proposal.OriginBlockNumber,
+			OriginBlockHash:                s.Proposal.OriginBlockHash,
+			BasefeeSharingPctg:             s.Proposal.BasefeeSharingPctg,
+			Sources:                        sources,
+		},
+	}
 }

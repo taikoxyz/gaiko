@@ -7,7 +7,7 @@ import (
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/pacaya"
 )
 
-type BlockMetadataFork interface {
+type BlockMetadata interface {
 	ABIEncoder
 	Hash() common.Hash
 }
@@ -71,4 +71,20 @@ func (m *PacayaBlockMetadata) ABIEncode() ([]byte, error) {
 func (m *PacayaBlockMetadata) Hash() common.Hash {
 	b, _ := m.ABIEncode()
 	return keccak.Keccak(b)
+}
+
+type ShastaBlockMetadata struct {
+	proposal *ShastaProposal
+}
+
+func NewShastaBlockMetadata(proposal *ShastaProposal) *ShastaBlockMetadata {
+	return &ShastaBlockMetadata{proposal: proposal}
+}
+
+func (m *ShastaBlockMetadata) ABIEncode() ([]byte, error) {
+	return encodeShastaProposal(m.proposal)
+}
+
+func (m *ShastaBlockMetadata) Hash() common.Hash {
+	return hashProposal(m.proposal)
 }

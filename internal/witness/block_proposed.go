@@ -1,19 +1,12 @@
 package witness
 
 import (
+	"errors"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/ontake"
 	"github.com/taikoxyz/taiko-mono/packages/taiko-client/bindings/pacaya"
-)
-
-const (
-	NothingHardFork string = "Nothing"
-	HeklaHardFork   string = "Hekla"
-	OntakeHardFork  string = "Ontake"
-	PacayaHardFork  string = "Pacaya"
-	ShastaHardFork  string = "Shasta"
 )
 
 // Slice represents the offset and length of a slice.
@@ -22,8 +15,8 @@ type Slice struct {
 	Length uint32
 }
 
-// BlockProposedFork represents the interface for handling taiko proposed blocks in different hard forks.
-type BlockProposedFork interface {
+// BlockProposed represents the interface for handling taiko proposed blocks in different hard forks.
+type BlockProposed interface {
 	ABIEncoder
 	BlockNumber() uint64
 	BlockTimestamp() uint64
@@ -31,6 +24,7 @@ type BlockProposedFork interface {
 	BlobTxSliceParam() *Slice
 	BlobUsed() bool
 	HardFork() string
+	IsShasta() bool
 	MinTier() uint16
 	ParentMetaHash() [32]byte
 	Sender() common.Address
@@ -48,10 +42,10 @@ type BlockProposedFork interface {
 	ExtraData() [32]byte
 	BlockParams() []*pacaya.ITaikoInboxBlockParams
 	BlobCreatedIn() uint64
-	BlockMetadataFork() BlockMetadataFork
+	BlockMetadata() BlockMetadata
 }
 
-var _ BlockProposedFork = (*PacayaBlockProposed)(nil)
+var _ BlockProposed = (*PacayaBlockProposed)(nil)
 
 type PacayaBlockProposed struct {
 	*pacaya.TaikoInboxClientBatchProposed
@@ -96,6 +90,10 @@ func (b *PacayaBlockProposed) BlobUsed() bool {
 
 func (b *PacayaBlockProposed) HardFork() string {
 	return PacayaHardFork
+}
+
+func (b *PacayaBlockProposed) IsShasta() bool {
+	return false
 }
 
 func (b *PacayaBlockProposed) MinTier() uint16 {
@@ -145,6 +143,7 @@ func (b *PacayaBlockProposed) BlobIndex() uint8 {
 func (b *PacayaBlockProposed) GasLimit() uint32 {
 	return b.Info.GasLimit
 }
+
 func (b *PacayaBlockProposed) Coinbase() common.Address {
 	return b.Info.Coinbase
 }
@@ -165,7 +164,7 @@ func (b *PacayaBlockProposed) BlobCreatedIn() uint64 {
 	return b.Info.BlobCreatedIn
 }
 
-func (b *PacayaBlockProposed) BlockMetadataFork() BlockMetadataFork {
+func (b *PacayaBlockProposed) BlockMetadata() BlockMetadata {
 	return NewPacayaBlockMetadata(&b.Meta)
 }
 
@@ -173,7 +172,7 @@ type HeklaBlockProposed struct {
 	*ontake.TaikoL1ClientBlockProposed
 }
 
-var _ BlockProposedFork = (*HeklaBlockProposed)(nil)
+var _ BlockProposed = (*HeklaBlockProposed)(nil)
 
 func NewHeklaBlockProposed(b *ontake.TaikoL1ClientBlockProposed) *HeklaBlockProposed {
 	return &HeklaBlockProposed{b}
@@ -211,6 +210,10 @@ func (b *HeklaBlockProposed) BlobUsed() bool {
 
 func (b *HeklaBlockProposed) HardFork() string {
 	return HeklaHardFork
+}
+
+func (b *HeklaBlockProposed) IsShasta() bool {
+	return false
 }
 
 func (b *HeklaBlockProposed) MinTier() uint16 {
@@ -281,7 +284,7 @@ func (b *HeklaBlockProposed) BlobCreatedIn() uint64 {
 	return 0
 }
 
-func (b *HeklaBlockProposed) BlockMetadataFork() BlockMetadataFork {
+func (b *HeklaBlockProposed) BlockMetadata() BlockMetadata {
 	return NewHeklaBlockMetadata(&b.Meta)
 }
 
@@ -289,7 +292,7 @@ type OntakeBlockProposed struct {
 	*ontake.TaikoL1ClientBlockProposedV2
 }
 
-var _ BlockProposedFork = (*OntakeBlockProposed)(nil)
+var _ BlockProposed = (*OntakeBlockProposed)(nil)
 
 func NewOntakeBlockProposed(b *ontake.TaikoL1ClientBlockProposedV2) *OntakeBlockProposed {
 	return &OntakeBlockProposed{b}
@@ -321,6 +324,10 @@ func (b *OntakeBlockProposed) BlobUsed() bool {
 
 func (b *OntakeBlockProposed) HardFork() string {
 	return OntakeHardFork
+}
+
+func (b *OntakeBlockProposed) IsShasta() bool {
+	return false
 }
 
 func (b *OntakeBlockProposed) MinTier() uint16 {
@@ -391,13 +398,155 @@ func (b *OntakeBlockProposed) BlobCreatedIn() uint64 {
 	return 0
 }
 
-func (b *OntakeBlockProposed) BlockMetadataFork() BlockMetadataFork {
+func (b *OntakeBlockProposed) BlockMetadata() BlockMetadata {
 	return NewOntakeBlockMetadata(&b.Meta)
 }
 
 type NotingBlockProposed struct{}
 
-var _ BlockProposedFork = (*NotingBlockProposed)(nil)
+var _ BlockProposed = (*NotingBlockProposed)(nil)
+
+type ShastaBlockProposed struct {
+	eventData *ShastaEventData
+}
+
+var _ BlockProposed = (*ShastaBlockProposed)(nil)
+
+func NewShastaBlockProposed(eventData *ShastaEventData) *ShastaBlockProposed {
+	return &ShastaBlockProposed{eventData: eventData}
+}
+
+func (b *ShastaBlockProposed) ABIEncode() ([]byte, error) {
+	return nil, errors.New("shasta batch proposal encoding not supported")
+}
+
+func (b *ShastaBlockProposed) BlockNumber() uint64 {
+	// Note: For Shasta, BlockNumber() returns the proposal block number (L1 origin + 1),
+	// not the L2 block number. This matches raiko's proposal_block_number() behavior.
+	// In raiko, block_number() is unimplemented for Shasta since a proposal can contain
+	// multiple blocks. We use proposal_block_number semantics here for fork activation.
+	// Per raiko c0fa596: proposal_block_number = derivation.originBlockNumber + 1
+	return b.eventData.Proposal.OriginBlockNumber + 1
+}
+
+func (b *ShastaBlockProposed) BlockTimestamp() uint64 {
+	return b.eventData.Proposal.Timestamp
+}
+
+func (b *ShastaBlockProposed) BaseFeeConfig() *pacaya.LibSharedDataBaseFeeConfig {
+	return nil
+}
+
+func (b *ShastaBlockProposed) BlobTxSliceParam() *Slice {
+	return nil
+}
+
+func (b *ShastaBlockProposed) BlobUsed() bool {
+	if b.eventData == nil || len(b.eventData.Proposal.Sources) == 0 {
+		return false
+	}
+	for _, source := range b.eventData.Proposal.Sources {
+		if len(source.BlobSlice.BlobHashes) == 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (b *ShastaBlockProposed) HardFork() string {
+	return ShastaHardFork
+}
+
+func (b *ShastaBlockProposed) IsShasta() bool {
+	return true
+}
+
+func (b *ShastaBlockProposed) MinTier() uint16 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) ParentMetaHash() [32]byte {
+	return [32]byte{}
+}
+
+func (b *ShastaBlockProposed) Sender() common.Address {
+	return common.Address{}
+}
+
+func (b *ShastaBlockProposed) Difficulty() [32]byte {
+	return [32]byte{}
+}
+
+func (b *ShastaBlockProposed) Proposer() common.Address {
+	return b.eventData.Proposal.Proposer
+}
+
+func (b *ShastaBlockProposed) LivenessBond() *big.Int {
+	return nil
+}
+
+func (b *ShastaBlockProposed) ProposedAt() uint64 {
+	return b.eventData.Proposal.Timestamp
+}
+
+func (b *ShastaBlockProposed) ProposedIn() uint64 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) BlobTxListOffset() uint32 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) BlobTxListLength() uint32 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) BlobIndex() uint8 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) GasLimit() uint32 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) Coinbase() common.Address {
+	return common.Address{}
+}
+
+func (b *ShastaBlockProposed) BlobHashes() [][32]byte {
+	if b.eventData == nil || len(b.eventData.Proposal.Sources) == 0 {
+		return nil
+	}
+	hashes := b.eventData.Proposal.Sources[0].BlobSlice.BlobHashes
+	out := make([][32]byte, len(hashes))
+	for i, hash := range hashes {
+		out[i] = hash
+	}
+	return out
+}
+
+func (b *ShastaBlockProposed) ExtraData() [32]byte {
+	return [32]byte{}
+}
+
+func (b *ShastaBlockProposed) BlockParams() []*pacaya.ITaikoInboxBlockParams {
+	return nil
+}
+
+func (b *ShastaBlockProposed) BlobCreatedIn() uint64 {
+	return 0
+}
+
+func (b *ShastaBlockProposed) BlockMetadata() BlockMetadata {
+	if b.eventData == nil {
+		return &NothingBlockMetadata{}
+	}
+	return NewShastaBlockMetadata(&b.eventData.Proposal)
+}
+
+func (b *ShastaBlockProposed) EventData() *ShastaEventData {
+	return b.eventData
+}
 
 func (b *NotingBlockProposed) ABIEncode() ([]byte, error) {
 	return nil, nil
@@ -425,6 +574,10 @@ func (b *NotingBlockProposed) BlobUsed() bool {
 
 func (b *NotingBlockProposed) HardFork() string {
 	return NothingHardFork
+}
+
+func (b *NotingBlockProposed) IsShasta() bool {
+	return false
 }
 
 func (b *NotingBlockProposed) MinTier() uint16 {
@@ -495,6 +648,6 @@ func (b *NotingBlockProposed) BlobCreatedIn() uint64 {
 	return 0
 }
 
-func (b *NotingBlockProposed) BlockMetadataFork() BlockMetadataFork {
+func (b *NotingBlockProposed) BlockMetadata() BlockMetadata {
 	return nil
 }
