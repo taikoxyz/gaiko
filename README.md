@@ -1,5 +1,10 @@
 # Gaiko is Golang port of Raiko
 
+> [!WARNING]
+> **Deprecated.** gaiko is no longer used in production and is no longer maintained. Taiko's Go
+> SGX prover is now [gaiko2](https://github.com/taikoxyz/gaiko2), and this repository will be
+> archived. Do not run or build on gaiko: it receives no fixes, including security fixes.
+
 ## Architecture
 
 ```text
